@@ -1,0 +1,17 @@
+{
+  "name": "SignBridge AI — Two-Way Sign Language Communication",
+  "short_name": "SignBridge AI",
+  "description": "AI-powered two-way Indian Sign Language communication platform with offline emergency & dictionary support.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

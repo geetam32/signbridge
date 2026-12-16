@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+*.local
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.db
+ml/datasets/raw/
+ml/datasets/processed/
+.pytest_cache/
