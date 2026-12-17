@@ -1,6 +1,6 @@
 """
 Dataset collection & video-to-landmark extraction utility.
-Reads reviewed ISL videos organized as:
+Reads reviewed ASL videos organized as:
   ml/datasets/raw/<SIGN_GLOSS>/<signer_id>_<clip>.mp4
 and writes normalized 126-D features to ml/datasets/processed/landmarks.npz.
 """
@@ -10,14 +10,14 @@ import numpy as np
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Extract MediaPipe hand landmarks from reviewed ISL videos.")
+    parser = argparse.ArgumentParser(description="Extract MediaPipe hand landmarks from reviewed ASL videos.")
     parser.add_argument("--raw-dir", type=Path, default=Path("ml/datasets/raw"))
     parser.add_argument("--out-file", type=Path, default=Path("ml/datasets/processed/landmarks.npz"))
     args = parser.parse_args()
 
     if not args.raw_dir.exists():
         print(f"Raw dataset directory {args.raw_dir} does not exist yet.")
-        print("Organize reviewed ISL videos as ml/datasets/raw/<GLOSS>/<signer_id>_<clip>.mp4")
+        print("Organize reviewed ASL videos as ml/datasets/raw/<GLOSS>/<signer_id>_<clip>.mp4")
         return
 
     try:

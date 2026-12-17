@@ -2,6 +2,7 @@ import * as ort from 'onnxruntime-web';
 import type {
   CalibratedSample,
   FrameLandmarks,
+  LandmarkPoint,
   ModelMode,
   RecognitionResult,
   RecognitionStatus,
@@ -13,6 +14,15 @@ import {
   cosineSimilarity,
   extractFrameFeatureVector,
 } from './landmarkProcessor';
+import {
+  dist2D,
+  dist3D,
+  isFingerExtended,
+  isThumbExtendedOut,
+  predictAlphabetFromFrame,
+  predictNumberFromFrame,
+  selectActiveSigningHand,
+} from './alphabetClassifier';
 
 export interface SignClassifierAdapter {
   readonly mode: ModelMode;
@@ -35,7 +45,7 @@ export class OnnxSignClassifier implements SignClassifierAdapter {
   private labels: string[] = [];
   private featureDim = 126;
 
-  async load(modelUrl = '/models/isl_sign_classifier.onnx', metaUrl = '/models/model_metadata.json'): Promise<boolean> {
+  async load(modelUrl = '/models/asl_sign_classifier.onnx', metaUrl = '/models/model_metadata.json'): Promise<boolean> {
     try {
       const metaRes = await fetch(metaUrl);
       if (!metaRes.ok) return false;
@@ -152,46 +162,37 @@ export class PersonalizedKnnClassifier implements SignClassifierAdapter {
 export class GeometricLandmarkClassifier {
   readonly mode: ModelMode = 'geometric-landmarks';
 
-  private isFingerExtended(hand: { x: number; y: number; z: number }[], tipIdx: number, pipIdx: number): boolean {
-    const wrist = hand[0];
-    const tip = hand[tipIdx];
-    const pip = hand[pipIdx];
-    const dTip = Math.hypot(tip.x - wrist.x, tip.y - wrist.y);
-    const dPip = Math.hypot(pip.x - wrist.x, pip.y - wrist.y);
-    return dTip > dPip * 1.12;
-  }
-
-  private isThumbExtended(hand: { x: number; y: number; z: number }[]): boolean {
-    const pinkyMcp = hand[17];
-    const thumbTip = hand[4];
-    const thumbIp = hand[3];
-    const dTip = Math.hypot(thumbTip.x - pinkyMcp.x, thumbTip.y - pinkyMcp.y);
-    const dIp = Math.hypot(thumbIp.x - pinkyMcp.x, thumbIp.y - pinkyMcp.y);
-    return dTip > dIp * 1.1;
-  }
-
   predictFromFrame(frame: FrameLandmarks): SignPrediction[] {
-    const primary = frame.rightHand || frame.leftHand;
-    if (!primary || primary.length !== 21) return [];
+    const activeLeft =
+      frame.leftHand && frame.leftHand.length === 21 && frame.leftHand[0].y <= 0.78
+        ? frame.leftHand
+        : undefined;
+    const activeRight =
+      frame.rightHand && frame.rightHand.length === 21 && frame.rightHand[0].y <= 0.78
+        ? frame.rightHand
+        : undefined;
 
-    // Two-handed gestures
-    if (frame.leftHand && frame.rightHand) {
-      const lThumb = this.isThumbExtended(frame.leftHand);
-      const rThumb = this.isThumbExtended(frame.rightHand);
-      const leftOpen = [8, 12, 16, 20].filter((t, i) =>
-        this.isFingerExtended(frame.leftHand!, t, [6, 10, 14, 18][i])
-      ).length;
-      const rightOpen = [8, 12, 16, 20].filter((t, i) =>
-        this.isFingerExtended(frame.rightHand!, t, [6, 10, 14, 18][i])
-      ).length;
+    // Two-handed gestures (only when BOTH hands are actively raised in signing space)
+    if (activeLeft && activeRight) {
+      const lThumb = isThumbExtendedOut(activeLeft);
+      const rThumb = isThumbExtendedOut(activeRight);
+      const leftOpen = [
+        [8, 6, 5],
+        [12, 10, 9],
+        [16, 14, 13],
+        [20, 18, 17],
+      ].filter(([t, p, m]) => isFingerExtended(activeLeft, t, p, m)).length;
+      const rightOpen = [
+        [8, 6, 5],
+        [12, 10, 9],
+        [16, 14, 13],
+        [20, 18, 17],
+      ].filter(([t, p, m]) => isFingerExtended(activeRight, t, p, m)).length;
 
-      const wristDist = Math.hypot(
-        frame.leftHand[0].x - frame.rightHand[0].x,
-        frame.leftHand[0].y - frame.rightHand[0].y
-      );
+      const wristDist = dist2D(activeLeft[0], activeRight[0]);
 
       // Both hands open & close together -> BOOK / SCHOOL
-      if (leftOpen >= 4 && rightOpen >= 4 && wristDist < 0.25) {
+      if (leftOpen >= 4 && rightOpen >= 4 && wristDist < 0.28) {
         return [
           { gloss: 'BOOK', confidence: 0.84, isUnknown: false, source: 'geometric' },
           { gloss: 'SCHOOL', confidence: 0.11, isUnknown: false, source: 'geometric' },
@@ -199,8 +200,15 @@ export class GeometricLandmarkClassifier {
         ];
       }
 
-      // Both hands open & apart -> WANT / WHAT
+      // Both hands open & apart -> WHAT (with question facial cue) or WANT
       if (leftOpen >= 3 && rightOpen >= 3) {
+        if (frame.faceExpression?.label === 'question') {
+          return [
+            { gloss: 'WHAT', confidence: 0.86, isUnknown: false, source: 'geometric' },
+            { gloss: 'WANT', confidence: 0.09, isUnknown: false, source: 'geometric' },
+            { gloss: 'WHERE', confidence: 0.05, isUnknown: false, source: 'geometric' },
+          ];
+        }
         return [
           { gloss: 'WANT', confidence: 0.82, isUnknown: false, source: 'geometric' },
           { gloss: 'WHAT', confidence: 0.12, isUnknown: false, source: 'geometric' },
@@ -238,206 +246,236 @@ export class GeometricLandmarkClassifier {
         return [
           { gloss: 'NAME', confidence: 0.82, isUnknown: false, source: 'geometric' },
           { gloss: 'DOCTOR', confidence: 0.12, isUnknown: false, source: 'geometric' },
-          { gloss: 'B', confidence: 0.06, isUnknown: false, source: 'geometric' },
+          { gloss: 'PAIN', confidence: 0.06, isUnknown: false, source: 'geometric' },
         ];
       }
 
       return [
         { gloss: 'PAIN', confidence: 0.78, isUnknown: false, source: 'geometric' },
-        { gloss: 'A', confidence: 0.14, isUnknown: false, source: 'geometric' },
-        { gloss: 'HELP', confidence: 0.08, isUnknown: false, source: 'geometric' },
+        { gloss: 'HELP', confidence: 0.14, isUnknown: false, source: 'geometric' },
+        { gloss: 'DOCTOR', confidence: 0.08, isUnknown: false, source: 'geometric' },
       ];
     }
 
-    const thumb = this.isThumbExtended(primary);
-    const index = this.isFingerExtended(primary, 8, 6);
-    const middle = this.isFingerExtended(primary, 12, 10);
-    const ring = this.isFingerExtended(primary, 16, 14);
-    const pinky = this.isFingerExtended(primary, 20, 18);
-    const wristY = primary[0].y; // 0 = top of frame, 1 = bottom
+    const primary = selectActiveSigningHand(frame);
+    if (!primary) {
+      return [
+        { gloss: 'UNKNOWN', confidence: 0.35, isUnknown: true, source: 'geometric' },
+      ];
+    }
 
-    // Thumb-index pinch distance (for 0 / O / C)
-    const thumbIndexDist = Math.hypot(primary[4].x - primary[8].x, primary[4].y - primary[8].y);
-    const palmSize = Math.hypot(primary[9].x - primary[0].x, primary[9].y - primary[0].y) || 0.1;
-    const isPinching = thumbIndexDist < palmSize * 0.45;
+    const thumb = isThumbExtendedOut(primary);
+    const index = isFingerExtended(primary, 8, 6, 5);
+    const middle = isFingerExtended(primary, 12, 10, 9);
+    const ring = isFingerExtended(primary, 16, 14, 13);
+    const pinky = isFingerExtended(primary, 20, 18, 17);
+    const wristY = primary[0].y;
 
-    // 1. O / OK sign (thumb+index pinched, middle+ring+pinky extended)
+    const thumbIndexDist = dist2D(primary[4], primary[8]);
+    const palmSize = dist3D(primary[9], primary[0]) || 0.1;
+    const isPinching = thumbIndexDist < palmSize * 0.42;
+    const indexMiddleDist = dist2D(primary[8], primary[12]);
+
+    // Pose-aware body location checks (temple/forehead -> KNOW, chest -> I)
+    if (frame.pose && frame.pose.length > 12) {
+      const tip = primary[8];
+      const templeAnchors = [frame.pose[2], frame.pose[5], frame.pose[7], frame.pose[8]].filter(
+        Boolean
+      );
+      const nearTemple = templeAnchors.some(
+        (anchor) => Math.hypot(tip.x - anchor.x, tip.y - anchor.y) < 0.1
+      );
+      if (nearTemple && index && !pinky) {
+        return [
+          { gloss: 'KNOW', confidence: 0.88, isUnknown: false, source: 'geometric' },
+          { gloss: 'HELLO', confidence: 0.08, isUnknown: false, source: 'geometric' },
+          { gloss: 'I', confidence: 0.04, isUnknown: false, source: 'geometric' },
+        ];
+      }
+
+      const leftShoulder = frame.pose[11];
+      const rightShoulder = frame.pose[12];
+      if (leftShoulder && rightShoulder) {
+        const chestX = (leftShoulder.x + rightShoulder.x) / 2;
+        const chestY = (leftShoulder.y + rightShoulder.y) / 2 + 0.05;
+        const nearChest = Math.hypot(tip.x - chestX, tip.y - chestY) < 0.12;
+        if (nearChest && index && !middle && !ring && !pinky) {
+          return [
+            { gloss: 'I', confidence: 0.87, isUnknown: false, source: 'geometric' },
+            { gloss: 'YOU', confidence: 0.08, isUnknown: false, source: 'geometric' },
+            { gloss: 'KNOW', confidence: 0.05, isUnknown: false, source: 'geometric' },
+          ];
+        }
+      }
+    }
+
+    // 1. O / GOOD / PLEASE (thumb+index pinched, middle+ring+pinky extended)
     if (isPinching && middle && ring && pinky) {
       return [
-        { gloss: 'O', confidence: 0.86, isUnknown: false, source: 'geometric' },
-        { gloss: 'GOOD', confidence: 0.09, isUnknown: false, source: 'geometric' },
-        { gloss: '0', confidence: 0.05, isUnknown: false, source: 'geometric' },
+        { gloss: 'GOOD', confidence: 0.84, isUnknown: false, source: 'geometric' },
+        { gloss: 'PLEASE', confidence: 0.1, isUnknown: false, source: 'geometric' },
+        { gloss: 'THANK_YOU', confidence: 0.06, isUnknown: false, source: 'geometric' },
       ];
     }
 
-    // 2. Number 0 (thumb+index pinched, other fingers curled)
-    if (isPinching && !middle && !ring && !pinky) {
+    // 2. FOOD (flattened O pinch near mouth/upper chest)
+    if (isPinching && !middle && !ring && !pinky && wristY < 0.65) {
       return [
-        { gloss: '0', confidence: 0.85, isUnknown: false, source: 'geometric' },
-        { gloss: 'O', confidence: 0.1, isUnknown: false, source: 'geometric' },
-        { gloss: 'C', confidence: 0.05, isUnknown: false, source: 'geometric' },
+        { gloss: 'FOOD', confidence: 0.85, isUnknown: false, source: 'geometric' },
+        { gloss: 'NO', confidence: 0.1, isUnknown: false, source: 'geometric' },
+        { gloss: 'WATER', confidence: 0.05, isUnknown: false, source: 'geometric' },
       ];
     }
 
-    // 3. LOVE_YOU (thumb + index + pinky)
+    // 3. LOVE_YOU (ASL ILY: thumb + index + pinky)
     if (thumb && index && !middle && !ring && pinky) {
       return [
         { gloss: 'LOVE_YOU', confidence: 0.87, isUnknown: false, source: 'geometric' },
         { gloss: 'CALL', confidence: 0.08, isUnknown: false, source: 'geometric' },
-        { gloss: 'L', confidence: 0.05, isUnknown: false, source: 'geometric' },
-      ];
-    }
-
-    // 4. CALL / NEED (thumb + pinky only)
-    if (thumb && !index && !middle && !ring && pinky) {
-      return [
-        { gloss: 'CALL', confidence: 0.85, isUnknown: false, source: 'geometric' },
-        { gloss: 'NEED', confidence: 0.1, isUnknown: false, source: 'geometric' },
-        { gloss: 'LOVE_YOU', confidence: 0.05, isUnknown: false, source: 'geometric' },
-      ];
-    }
-
-    // 5. Number 6 (pinky only extended)
-    if (!thumb && !index && !middle && !ring && pinky) {
-      return [
-        { gloss: '6', confidence: 0.86, isUnknown: false, source: 'geometric' },
-        { gloss: 'CALL', confidence: 0.09, isUnknown: false, source: 'geometric' },
-        { gloss: 'I', confidence: 0.05, isUnknown: false, source: 'geometric' },
-      ];
-    }
-
-    // 6. Letter L (thumb + index only)
-    if (thumb && index && !middle && !ring && !pinky) {
-      return [
-        { gloss: 'L', confidence: 0.86, isUnknown: false, source: 'geometric' },
-        { gloss: '1', confidence: 0.09, isUnknown: false, source: 'geometric' },
-        { gloss: 'I', confidence: 0.05, isUnknown: false, source: 'geometric' },
-      ];
-    }
-
-    // 7. Number 8 (thumb + index + middle)
-    if (thumb && index && middle && !ring && !pinky) {
-      return [
-        { gloss: '8', confidence: 0.85, isUnknown: false, source: 'geometric' },
-        { gloss: 'NO', confidence: 0.1, isUnknown: false, source: 'geometric' },
-        { gloss: '2', confidence: 0.05, isUnknown: false, source: 'geometric' },
-      ];
-    }
-
-    // 8. Open palm (all 5 fingers) -> HELLO (upper), 5 / THANK_YOU (mid/lower)
-    if (thumb && index && middle && ring && pinky) {
-      if (wristY < 0.48) {
-        return [
-          { gloss: 'HELLO', confidence: 0.88, isUnknown: false, source: 'geometric' },
-          { gloss: '5', confidence: 0.08, isUnknown: false, source: 'geometric' },
-          { gloss: 'THANK_YOU', confidence: 0.04, isUnknown: false, source: 'geometric' },
-        ];
-      }
-      return [
-        { gloss: 'THANK_YOU', confidence: 0.83, isUnknown: false, source: 'geometric' },
-        { gloss: '5', confidence: 0.12, isUnknown: false, source: 'geometric' },
         { gloss: 'HELLO', confidence: 0.05, isUnknown: false, source: 'geometric' },
       ];
     }
 
-    // 9. 4 fingers open (thumb tucked) -> 4 / PLEASE
-    if (!thumb && index && middle && ring && pinky) {
-      if (wristY > 0.58) {
-        return [
-          { gloss: 'PLEASE', confidence: 0.83, isUnknown: false, source: 'geometric' },
-          { gloss: '4', confidence: 0.12, isUnknown: false, source: 'geometric' },
-          { gloss: 'THANK_YOU', confidence: 0.05, isUnknown: false, source: 'geometric' },
-        ];
-      }
+    // 4. CALL (ASL Y handshape: thumb + pinky)
+    if (thumb && !index && !middle && !ring && pinky) {
       return [
-        { gloss: '4', confidence: 0.85, isUnknown: false, source: 'geometric' },
-        { gloss: 'PLEASE', confidence: 0.1, isUnknown: false, source: 'geometric' },
-        { gloss: '5', confidence: 0.05, isUnknown: false, source: 'geometric' },
+        { gloss: 'CALL', confidence: 0.85, isUnknown: false, source: 'geometric' },
+        { gloss: 'LOVE_YOU', confidence: 0.1, isUnknown: false, source: 'geometric' },
+        { gloss: 'HELP', confidence: 0.05, isUnknown: false, source: 'geometric' },
       ];
     }
 
-    // 10. 3 fingers (index, middle, ring) -> WATER (near chin/upper) or 3 (mid/lower)
-    if (index && middle && ring && !pinky) {
-      if (wristY < 0.52) {
+    // 5. NEED (hooked index finger, other fingers curled)
+    if (
+      !index &&
+      !middle &&
+      !ring &&
+      !pinky &&
+      dist3D(primary[6], primary[0]) > dist3D(primary[5], primary[0]) * 1.18 &&
+      primary[8].y < primary[12].y - palmSize * 0.12
+    ) {
+      return [
+        { gloss: 'NEED', confidence: 0.84, isUnknown: false, source: 'geometric' },
+        { gloss: 'YES', confidence: 0.1, isUnknown: false, source: 'geometric' },
+        { gloss: 'WANT', confidence: 0.06, isUnknown: false, source: 'geometric' },
+      ];
+    }
+
+    // 6. Open palm (all 5 fingers) -> HELLO (upper), THANK_YOU (mid/lower)
+    if (thumb && index && middle && ring && pinky) {
+      if (wristY < 0.5) {
         return [
-          { gloss: 'WATER', confidence: 0.86, isUnknown: false, source: 'geometric' },
-          { gloss: '3', confidence: 0.1, isUnknown: false, source: 'geometric' },
+          { gloss: 'HELLO', confidence: 0.88, isUnknown: false, source: 'geometric' },
+          { gloss: 'THANK_YOU', confidence: 0.08, isUnknown: false, source: 'geometric' },
           { gloss: 'PLEASE', confidence: 0.04, isUnknown: false, source: 'geometric' },
         ];
       }
       return [
-        { gloss: '3', confidence: 0.85, isUnknown: false, source: 'geometric' },
-        { gloss: 'WATER', confidence: 0.11, isUnknown: false, source: 'geometric' },
-        { gloss: '2', confidence: 0.04, isUnknown: false, source: 'geometric' },
+        { gloss: 'THANK_YOU', confidence: 0.84, isUnknown: false, source: 'geometric' },
+        { gloss: 'HELLO', confidence: 0.11, isUnknown: false, source: 'geometric' },
+        { gloss: 'PLEASE', confidence: 0.05, isUnknown: false, source: 'geometric' },
       ];
     }
 
-    // 11. 2 fingers (index + middle, thumb tucked) -> 2 / NO
-    if (!thumb && index && middle && !ring && !pinky) {
+    // 7. 4 fingers open (thumb tucked) -> PLEASE / THANK_YOU
+    if (!thumb && index && middle && ring && pinky) {
       return [
-        { gloss: '2', confidence: 0.85, isUnknown: false, source: 'geometric' },
-        { gloss: 'NO', confidence: 0.1, isUnknown: false, source: 'geometric' },
-        { gloss: '1', confidence: 0.05, isUnknown: false, source: 'geometric' },
+        { gloss: 'PLEASE', confidence: 0.85, isUnknown: false, source: 'geometric' },
+        { gloss: 'THANK_YOU', confidence: 0.1, isUnknown: false, source: 'geometric' },
+        { gloss: 'HELLO', confidence: 0.05, isUnknown: false, source: 'geometric' },
       ];
     }
 
-    // 12. 1 finger (index only) -> WHERE (high) / I (chest) / 1
-    if (!thumb && index && !middle && !ring && !pinky) {
-      if (wristY < 0.42) {
+    // 8. 3 fingers (index, middle, ring - ASL W) -> WATER
+    if (index && middle && ring && !pinky) {
+      return [
+        { gloss: 'WATER', confidence: 0.87, isUnknown: false, source: 'geometric' },
+        { gloss: 'PLEASE', confidence: 0.09, isUnknown: false, source: 'geometric' },
+        { gloss: 'FOOD', confidence: 0.04, isUnknown: false, source: 'geometric' },
+      ];
+    }
+
+    // 9. 2 fingers (index + middle) -> KNOW (temple/together) / NO (pinch) / NAME
+    if (index && middle && !ring && !pinky) {
+      if (indexMiddleDist < palmSize * 0.44 && (primary[8].y < 0.45 || wristY < 0.5)) {
         return [
-          { gloss: 'WHERE', confidence: 0.82, isUnknown: false, source: 'geometric' },
-          { gloss: '1', confidence: 0.12, isUnknown: false, source: 'geometric' },
+          { gloss: 'KNOW', confidence: 0.85, isUnknown: false, source: 'geometric' },
+          { gloss: 'NO', confidence: 0.1, isUnknown: false, source: 'geometric' },
+          { gloss: 'NAME', confidence: 0.05, isUnknown: false, source: 'geometric' },
+        ];
+      }
+      return [
+        { gloss: 'NO', confidence: 0.85, isUnknown: false, source: 'geometric' },
+        { gloss: 'KNOW', confidence: 0.1, isUnknown: false, source: 'geometric' },
+        { gloss: 'NAME', confidence: 0.05, isUnknown: false, source: 'geometric' },
+      ];
+    }
+
+    // 10. 1 finger (index only) -> I (chest/horizontal), KNOW (temple-angled), WHERE (high upright), YOU
+    if (!thumb && index && !middle && !ring && !pinky) {
+      const dx = Math.abs(primary[8].x - primary[5].x);
+      const dy = Math.abs(primary[8].y - primary[5].y);
+      if (wristY > 0.54 || dx > dy * 1.15) {
+        return [
+          { gloss: 'I', confidence: 0.85, isUnknown: false, source: 'geometric' },
+          { gloss: 'YOU', confidence: 0.1, isUnknown: false, source: 'geometric' },
+          { gloss: 'WHERE', confidence: 0.05, isUnknown: false, source: 'geometric' },
+        ];
+      }
+      if (wristY < 0.44) {
+        return [
+          { gloss: 'WHERE', confidence: 0.84, isUnknown: false, source: 'geometric' },
+          { gloss: 'KNOW', confidence: 0.1, isUnknown: false, source: 'geometric' },
           { gloss: 'I', confidence: 0.06, isUnknown: false, source: 'geometric' },
         ];
       }
       return [
-        { gloss: '1', confidence: 0.84, isUnknown: false, source: 'geometric' },
+        { gloss: 'YOU', confidence: 0.83, isUnknown: false, source: 'geometric' },
         { gloss: 'I', confidence: 0.11, isUnknown: false, source: 'geometric' },
-        { gloss: 'YOU', confidence: 0.05, isUnknown: false, source: 'geometric' },
+        { gloss: 'WHERE', confidence: 0.06, isUnknown: false, source: 'geometric' },
       ];
     }
 
-    // 13. Thumbs Up (GOOD) / Thumbs Down (BAD / 9)
+    // 11. Thumbs Up (GOOD) / Thumbs Down (BAD)
     if (thumb && !index && !middle && !ring && !pinky) {
       const thumbTipY = primary[4].y;
       const thumbMcpY = primary[2].y;
-      if (thumbTipY < thumbMcpY - 0.04) {
+      if (thumbTipY < thumbMcpY - 0.035) {
         return [
           { gloss: 'GOOD', confidence: 0.87, isUnknown: false, source: 'geometric' },
           { gloss: 'YES', confidence: 0.08, isUnknown: false, source: 'geometric' },
           { gloss: 'HELP', confidence: 0.05, isUnknown: false, source: 'geometric' },
         ];
       }
-      if (thumbTipY > thumbMcpY + 0.04) {
+      if (thumbTipY > thumbMcpY + 0.035) {
         return [
           { gloss: 'BAD', confidence: 0.85, isUnknown: false, source: 'geometric' },
-          { gloss: '9', confidence: 0.1, isUnknown: false, source: 'geometric' },
-          { gloss: 'NO', confidence: 0.05, isUnknown: false, source: 'geometric' },
+          { gloss: 'NO', confidence: 0.1, isUnknown: false, source: 'geometric' },
+          { gloss: 'SORRY', confidence: 0.05, isUnknown: false, source: 'geometric' },
         ];
       }
     }
 
-    // 14. Closed fist -> YES / SORRY
+    // 12. Closed fist -> SORRY (chest) / YES (nod fist)
     if (!index && !middle && !ring && !pinky) {
-      if (wristY > 0.65) {
+      if (wristY > 0.6) {
         return [
-          { gloss: 'SORRY', confidence: 0.81, isUnknown: false, source: 'geometric' },
-          { gloss: 'YES', confidence: 0.13, isUnknown: false, source: 'geometric' },
-          { gloss: 'BATHROOM', confidence: 0.06, isUnknown: false, source: 'geometric' },
+          { gloss: 'SORRY', confidence: 0.83, isUnknown: false, source: 'geometric' },
+          { gloss: 'YES', confidence: 0.12, isUnknown: false, source: 'geometric' },
+          { gloss: 'BATHROOM', confidence: 0.05, isUnknown: false, source: 'geometric' },
         ];
       }
       return [
-        { gloss: 'YES', confidence: 0.82, isUnknown: false, source: 'geometric' },
-        { gloss: 'FOOD', confidence: 0.12, isUnknown: false, source: 'geometric' },
-        { gloss: 'SORRY', confidence: 0.06, isUnknown: false, source: 'geometric' },
+        { gloss: 'YES', confidence: 0.84, isUnknown: false, source: 'geometric' },
+        { gloss: 'SORRY', confidence: 0.11, isUnknown: false, source: 'geometric' },
+        { gloss: 'FOOD', confidence: 0.05, isUnknown: false, source: 'geometric' },
       ];
     }
 
-    // Unclear / partial finger shape -> low confidence so error recovery triggers
     return [
       { gloss: 'UNKNOWN', confidence: 0.38, isUnknown: true, source: 'geometric' },
-      { gloss: 'C', confidence: 0.31, isUnknown: false, source: 'geometric' },
-      { gloss: 'FOOD', confidence: 0.22, isUnknown: false, source: 'geometric' },
+      { gloss: 'FOOD', confidence: 0.25, isUnknown: false, source: 'geometric' },
+      { gloss: 'PLEASE', confidence: 0.2, isUnknown: false, source: 'geometric' },
     ];
   }
 }
@@ -446,6 +484,7 @@ export interface PipelineConfig {
   confidenceThreshold: number;
   unknownThreshold: number;
   duplicateCooldownMs: number;
+  mode?: 'words' | 'asl-alphabets' | 'asl-numbers';
 }
 
 /**
@@ -457,9 +496,12 @@ export class RecognitionPipeline {
   private calibratedClassifier = new PersonalizedKnnClassifier();
   private geometricClassifier = new GeometricLandmarkClassifier();
   private frameBuffer: number[][] = [];
+  private indexTipTrail: LandmarkPoint[] = [];
+  private pinkyTipTrail: LandmarkPoint[] = [];
   private prevFeatureVec: number[] | null = null;
   private lastAcceptedGloss: string | null = null;
   private lastAcceptedTime = 0;
+  private voteWindow: string[] = [];
   private onnxChecked = false;
 
   async init(): Promise<void> {
@@ -488,7 +530,10 @@ export class RecognitionPipeline {
 
     if (!frame || frame.handedness.length === 0) {
       this.frameBuffer = [];
+      this.indexTipTrail = [];
+      this.pinkyTipTrail = [];
       this.prevFeatureVec = null;
+      this.voteWindow = [];
       return {
         status: 'waiting_for_hands',
         topPredictions: [],
@@ -503,6 +548,14 @@ export class RecognitionPipeline {
       };
     }
 
+    const primaryHand = frame.rightHand || frame.leftHand;
+    if (primaryHand && primaryHand.length === 21) {
+      this.indexTipTrail.push(primaryHand[8]);
+      this.pinkyTipTrail.push(primaryHand[20]);
+      if (this.indexTipTrail.length > 20) this.indexTipTrail.shift();
+      if (this.pinkyTipTrail.length > 20) this.pinkyTipTrail.shift();
+    }
+
     const vec = extractFrameFeatureVector(frame);
     const motion = computeMotionEnergy(this.prevFeatureVec, vec);
     this.prevFeatureVec = vec;
@@ -512,8 +565,9 @@ export class RecognitionPipeline {
       this.frameBuffer.shift();
     }
 
-    // Background / excessive erratic movement rejection
-    if (motion > 0.45) {
+    // Reject high-speed transition spikes while allowing dynamic ASL gestures (e.g., HELLO, THANK_YOU, J, Z)
+    if (motion > 0.25) {
+      this.voteWindow = [];
       return {
         status: 'detecting',
         topPredictions: [],
@@ -524,7 +578,8 @@ export class RecognitionPipeline {
         fps,
         modelAvailable: this.getActiveModelMode() !== 'unavailable',
         modelMode: this.getActiveModelMode(),
-        message: 'Rapid movement detected — hold the sign steadily for recognition.',
+        faceExpression: frame.faceExpression,
+        message: 'Moving rapidly between signs — hold or complete gesture cleanly to accept.',
       };
     }
 
@@ -545,7 +600,7 @@ export class RecognitionPipeline {
       };
     }
 
-    if (this.frameBuffer.length < 6) {
+    if (this.frameBuffer.length < 3) {
       return {
         status: 'processing',
         topPredictions: [],
@@ -556,21 +611,40 @@ export class RecognitionPipeline {
         fps,
         modelAvailable: true,
         modelMode: activeMode,
-        message: 'Buffering temporal landmark sequence...',
+        message: 'Buffering landmark sequence...',
       };
     }
 
-    const predictions =
-      activeMode === 'onnx'
-        ? await this.onnxClassifier.predict(this.frameBuffer)
-        : activeMode === 'calibrated-knn'
-          ? await this.calibratedClassifier.predict(this.frameBuffer)
-          : this.geometricClassifier.predictFromFrame(frame);
+    let predictions: SignPrediction[];
+    const useAslAlphabets = config.mode === 'asl-alphabets';
+    const useAslNumbers = config.mode === 'asl-numbers';
+
+    if (useAslAlphabets) {
+      predictions = predictAlphabetFromFrame(frame, {
+        indexTips: this.indexTipTrail,
+        pinkyTips: this.pinkyTipTrail,
+      });
+    } else if (useAslNumbers) {
+      predictions = predictNumberFromFrame(frame);
+    } else if (activeMode === 'onnx') {
+      predictions = await this.onnxClassifier.predict(this.frameBuffer);
+    } else if (activeMode === 'calibrated-knn') {
+      const calibratedPreds = await this.calibratedClassifier.predict(this.frameBuffer);
+      const geometricPreds = this.geometricClassifier.predictFromFrame(frame);
+      const topCal = calibratedPreds[0];
+      predictions =
+        topCal && topCal.confidence >= Math.max(config.confidenceThreshold, 0.78)
+          ? calibratedPreds
+          : geometricPreds;
+    } else {
+      predictions = this.geometricClassifier.predictFromFrame(frame);
+    }
 
     const latencyMs = Math.round(performance.now() - start);
     const top = predictions[0];
 
     if (!top || top.isUnknown || top.confidence < config.unknownThreshold) {
+      this.voteWindow = [];
       return {
         status: 'unknown_sign',
         topPredictions: predictions,
@@ -581,11 +655,16 @@ export class RecognitionPipeline {
         fps,
         modelAvailable: true,
         modelMode: activeMode,
-        message: 'Unknown or unsupported sign. Please repeat or select manually.',
+        message: useAslAlphabets
+          ? 'Show one clear handshape in front of the camera for official one-handed ASL A–Z fingerspelling.'
+          : useAslNumbers
+            ? 'Show one clear handshape in front of the camera for ASL numbers 1–10 (or 0).'
+            : 'Unknown or unsupported ASL sign. Please repeat or select manually.',
       };
     }
 
     if (top.confidence < config.confidenceThreshold) {
+      this.voteWindow = [];
       return {
         status: 'low_confidence',
         topPredictions: predictions,
@@ -600,18 +679,29 @@ export class RecognitionPipeline {
       };
     }
 
-    // Duplicate sign prevention within cooldown window
+    // Majority-vote sliding window (accept when >= 4 of last 6 frames agree, tolerant of 1-frame flicker)
+    this.voteWindow.push(top.gloss);
+    if (this.voteWindow.length > 6) {
+      this.voteWindow.shift();
+    }
+    const votes = this.voteWindow.filter((g) => g === top.gloss).length;
+
+    const REQUIRED_VOTES = 4;
+    const INTER_SIGN_COOLDOWN_MS = 950;
     const now = Date.now();
-    let acceptedGloss: string | null = top.gloss;
-    let status: RecognitionStatus = 'recognized';
-    if (
+    let acceptedGloss: string | null = null;
+    const status: RecognitionStatus = 'recognized';
+
+    const sameSignCooling =
       this.lastAcceptedGloss === top.gloss &&
-      now - this.lastAcceptedTime < config.duplicateCooldownMs
-    ) {
-      acceptedGloss = null;
-    } else {
+      now - this.lastAcceptedTime < config.duplicateCooldownMs;
+    const interSignCooling = now - this.lastAcceptedTime < INTER_SIGN_COOLDOWN_MS;
+
+    if (votes >= REQUIRED_VOTES && !sameSignCooling && !interSignCooling) {
+      acceptedGloss = top.gloss;
       this.lastAcceptedGloss = top.gloss;
       this.lastAcceptedTime = now;
+      this.voteWindow = [];
     }
 
     return {
@@ -624,14 +714,18 @@ export class RecognitionPipeline {
       fps,
       modelAvailable: true,
       modelMode: activeMode,
+      faceExpression: frame.faceExpression,
     };
   }
 
   reset(): void {
     this.frameBuffer = [];
+    this.indexTipTrail = [];
+    this.pinkyTipTrail = [];
     this.prevFeatureVec = null;
     this.lastAcceptedGloss = null;
     this.lastAcceptedTime = 0;
+    this.voteWindow = [];
   }
 }
 

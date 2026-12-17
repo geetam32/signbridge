@@ -1,5 +1,5 @@
 """
-Train, evaluate, and export SignBridge AI ISL classifier to ONNX.
+Train, evaluate, and export SignBridge AI ASL classifier to ONNX.
 
 Usage:
   1. Place real extracted landmarks in ml/datasets/processed/landmarks.npz
@@ -52,14 +52,14 @@ def generate_synthetic_debug_dataset(n_signers: int = 6, samples_per_class: int 
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train SignBridge AI ISL Classifier")
+    parser = argparse.ArgumentParser(description="Train SignBridge AI ASL Classifier")
     parser.add_argument("--dataset", type=Path, default=Path("ml/datasets/processed/landmarks.npz"))
     parser.add_argument("--export-dir", type=Path, default=Path("ml/exports"))
     parser.add_argument("--demo-synthetic", action="store_true", help="Run pipeline with synthetic debug data")
     args = parser.parse_args()
 
     if args.demo_synthetic:
-        print("[WARNING] Running with --demo-synthetic data. Metrics do NOT reflect real ISL performance.")
+        print("[WARNING] Running with --demo-synthetic data. Metrics do NOT reflect real ASL performance.")
         X, y_raw, signer_ids = generate_synthetic_debug_dataset()
         data_origin = "synthetic-pipeline-test"
     else:
@@ -135,9 +135,9 @@ def main() -> None:
 
         initial_type = [("float_input", FloatTensorType([None, X.shape[1]]))]
         onnx_model = convert_sklearn(clf, initial_types=initial_type, options={"zipmap": False})
-        with open(args.export_dir / "isl_sign_classifier.onnx", "wb") as f:
+        with open(args.export_dir / "asl_sign_classifier.onnx", "wb") as f:
             f.write(onnx_model.SerializeToString())
-        print(f"Exported ONNX model to {args.export_dir / 'isl_sign_classifier.onnx'}")
+        print(f"Exported ONNX model to {args.export_dir / 'asl_sign_classifier.onnx'}")
     except ImportError:
         print("skl2onnx not installed; skipped ONNX binary export (metadata JSON still written).")
 

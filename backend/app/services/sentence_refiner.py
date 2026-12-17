@@ -1,6 +1,43 @@
 import os
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 import httpx
+
+GEMINI_MODELS = (
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-flash-latest",
+    "gemini-2.5-flash",
+)
+
+
+async def _generate_with_gemini(prompt: str, api_key: str) -> Optional[Tuple[str, str]]:
+    """Call Gemini generateContent across supported models; return (text, model) or None."""
+    async with httpx.AsyncClient(timeout=8.0) as client:
+        for model in GEMINI_MODELS:
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model}:generateContent?key={api_key}"
+            )
+            try:
+                resp = await client.post(
+                    url,
+                    json={"contents": [{"parts": [{"text": prompt}]}]},
+                )
+                if resp.status_code != 200:
+                    continue
+                data = resp.json()
+                text = (
+                    data.get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [{}])[0]
+                    .get("text", "")
+                    .strip()
+                )
+                if text:
+                    return text, model
+            except Exception:
+                continue
+    return None
 
 
 async def refine_sentence_constrained(
@@ -19,8 +56,8 @@ async def refine_sentence_constrained(
         )
 
     prompt = (
-        "You are an Indian Sign Language (ISL) grammar assistant. "
-        "Given the recognized ISL gloss tokens and a draft English sentence, "
+        "You are an American Sign Language (ASL) grammar assistant. "
+        "Given the recognized ASL gloss tokens and a draft English sentence, "
         "return ONLY one natural, grammatically correct English sentence that preserves "
         "the exact meaning of the tokens without adding any new facts or assumptions.\n"
         f"Tokens: {', '.join(tokens)}\n"
@@ -28,31 +65,10 @@ async def refine_sentence_constrained(
         "Refined sentence:"
     )
 
-    for model in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent?key={api_key}"
-        )
-        try:
-            async with httpx.AsyncClient(timeout=6.0) as client:
-                resp = await client.post(
-                    url,
-                    json={"contents": [{"parts": [{"text": prompt}]}]},
-                )
-                if resp.status_code != 200:
-                    continue
-                data = resp.json()
-                text = (
-                    data.get("candidates", [{}])[0]
-                    .get("content", {})
-                    .get("parts", [{}])[0]
-                    .get("text", "")
-                    .strip()
-                )
-                if text:
-                    return text, True, f"Refined with constrained Gemini ({model}) grammar pass."
-        except Exception:
-            continue
+    result = await _generate_with_gemini(prompt, api_key)
+    if result:
+        text, model = result
+        return text, True, f"Refined with constrained Gemini ({model}) grammar pass."
 
     return draft_sentence, False, "External refinement unavailable; returned deterministic sentence."
 
@@ -73,30 +89,9 @@ async def translate_text_constrained(
         f"{lang_name}:"
     )
 
-    for model in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent?key={api_key}"
-        )
-        try:
-            async with httpx.AsyncClient(timeout=6.0) as client:
-                resp = await client.post(
-                    url,
-                    json={"contents": [{"parts": [{"text": prompt}]}]},
-                )
-                if resp.status_code != 200:
-                    continue
-                data = resp.json()
-                out = (
-                    data.get("candidates", [{}])[0]
-                    .get("content", {})
-                    .get("parts", [{}])[0]
-                    .get("text", "")
-                    .strip()
-                )
-                if out:
-                    return out, True
-        except Exception:
-            continue
+    result = await _generate_with_gemini(prompt, api_key)
+    if result:
+        out, _ = result
+        return out, True
 
     return text, False

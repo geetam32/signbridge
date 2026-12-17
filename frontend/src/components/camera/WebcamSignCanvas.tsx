@@ -64,10 +64,14 @@ export const WebcamSignCanvas: React.FC<WebcamSignCanvasProps> = ({
     landmarks: LandmarkPoint[],
     width: number,
     height: number,
-    color: string
+    color: string,
+    pulsePhase: number
   ) => {
+    ctx.save();
+    ctx.shadowColor = '#D6A84F';
+    ctx.shadowBlur = 10;
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.6;
     for (const [startIdx, endIdx] of HAND_CONNECTIONS) {
       const p1 = landmarks[startIdx];
       const p2 = landmarks[endIdx];
@@ -78,15 +82,26 @@ export const WebcamSignCanvas: React.FC<WebcamSignCanvasProps> = ({
       ctx.stroke();
     }
 
-    ctx.fillStyle = '#ffffff';
-    for (const pt of landmarks) {
+    const keyJoints = new Set([0, 4, 8, 12, 16, 20]);
+    const pulse = (Math.sin(pulsePhase) + 1) * 0.5;
+    landmarks.forEach((pt, idx) => {
+      const x = pt.x * width;
+      const y = pt.y * height;
+      if (keyJoints.has(idx)) {
+        ctx.beginPath();
+        ctx.arc(x, y, 6.5 + pulse * 3, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(214, 168, 79, ${0.24 + pulse * 0.2})`;
+        ctx.fill();
+      }
       ctx.beginPath();
-      ctx.arc(pt.x * width, pt.y * height, 4, 0, Math.PI * 2);
+      ctx.arc(x, y, keyJoints.has(idx) ? 4.4 : 3.4, 0, Math.PI * 2);
+      ctx.fillStyle = '#D6A84F';
       ctx.fill();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#EAD9A6';
+      ctx.lineWidth = 1.4;
       ctx.stroke();
-    }
+    });
+    ctx.restore();
   };
 
   const startCamera = useCallback(
@@ -173,11 +188,12 @@ export const WebcamSignCanvas: React.FC<WebcamSignCanvasProps> = ({
         if (ctx) {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           if (frame) {
+            const pulsePhase = now * 0.008;
             if (frame.leftHand) {
-              drawHand(ctx, frame.leftHand, canvas.width, canvas.height, '#22d3ee');
+              drawHand(ctx, frame.leftHand, canvas.width, canvas.height, 'rgba(229, 72, 85, 0.9)', pulsePhase);
             }
             if (frame.rightHand) {
-              drawHand(ctx, frame.rightHand, canvas.width, canvas.height, '#818cf8');
+              drawHand(ctx, frame.rightHand, canvas.width, canvas.height, 'rgba(255, 245, 233, 0.88)', pulsePhase);
             }
             setLightingScore(frame.lightingScore);
             setHandsCount(frame.handedness.length);
@@ -286,12 +302,12 @@ export const WebcamSignCanvas: React.FC<WebcamSignCanvasProps> = ({
 
         {!isActive && (
           <div className="text-center p-6 max-w-md space-y-4">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#D6A84F]/15 border border-[#D6A84F]/35 flex items-center justify-center text-[#D6A84F]">
               <Video className="w-7 h-7" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-white">Camera Ready for ISL Recognition</h3>
-              <p className="text-xs text-slate-400 mt-1">
+              <h3 className="text-base font-semibold text-white">Camera Ready for ASL Recognition</h3>
+              <p className="text-xs text-[#B8B3A9] mt-1">
                 Video stays on your device. Only normalized hand landmarks are processed in the browser.
               </p>
             </div>
@@ -299,7 +315,7 @@ export const WebcamSignCanvas: React.FC<WebcamSignCanvasProps> = ({
               type="button"
               onClick={() => startCamera(selectedDeviceId || undefined)}
               disabled={isLoadingModel}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-semibold text-sm transition-colors"
+              className="btn-gold-primary inline-flex items-center gap-2 px-5 py-2.5 rounded-xl disabled:opacity-60 font-semibold text-sm transition-all"
             >
               <Camera className="w-4 h-4" />
               <span>{isLoadingModel ? 'Initializing Vision Models...' : 'Start Camera'}</span>

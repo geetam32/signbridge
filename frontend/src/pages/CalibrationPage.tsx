@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Database, Play, Save, Trash2 } from 'lucide-react';
-import { ISL_DICTIONARY } from '../data/islDictionary';
+import { ASL_DICTIONARY } from '../data/aslDictionary';
 import { WebcamSignCanvas } from '../components/camera/WebcamSignCanvas';
 import { extractFrameFeatureVector } from '../services/ai/landmarkProcessor';
 import { indexedDbService } from '../services/indexedDbService';
@@ -8,7 +8,8 @@ import { recognitionPipeline } from '../services/ai/signClassifier';
 import type { CalibratedSample, FrameLandmarks } from '../types/sign';
 
 export const CalibrationPage: React.FC = () => {
-  const [selectedGloss, setSelectedGloss] = useState('WATER');
+  const [selectedGloss, setSelectedGloss] = useState('KNOW');
+  const [customGloss, setCustomGloss] = useState('');
   const [samples, setSamples] = useState<CalibratedSample[]>([]);
   const [isRecording, setIsRecording] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -44,9 +45,12 @@ export const CalibrationPage: React.FC = () => {
             for (let i = 0; i < 126; i++) avgVec[i] += f[i] / frames.length;
           }
 
+          const activeGloss =
+            (customGloss.trim() ? customGloss.trim().toUpperCase().replace(/\s+/g, '_') : selectedGloss);
+
           const newSample: CalibratedSample = {
             id: `cal-${Date.now()}`,
-            gloss: selectedGloss,
+            gloss: activeGloss,
             featureVector: avgVec,
             sequenceFrames: frames,
             handedness: lastHandednessRef.current,
@@ -54,7 +58,7 @@ export const CalibrationPage: React.FC = () => {
           };
           await indexedDbService.saveCalibrationSample(newSample);
           await loadSamples();
-          setStatusMsg(`Saved 15-frame calibration sample for "${selectedGloss}" locally.`);
+          setStatusMsg(`Saved 15-frame calibration sample for "${activeGloss}" locally.`);
         }
       } else if (samples.length > 0) {
         const res = await recognitionPipeline.processFrame(frame, 30, {
@@ -69,12 +73,14 @@ export const CalibrationPage: React.FC = () => {
         }
       }
     },
-    [isRecording, loadSamples, samples.length, selectedGloss]
+    [customGloss, isRecording, loadSamples, samples.length, selectedGloss]
   );
 
   const startRecording = () => {
+    const activeGloss =
+      customGloss.trim() ? customGloss.trim().toUpperCase().replace(/\s+/g, '_') : selectedGloss;
     recordingFramesRef.current = [];
-    setStatusMsg(`Recording 15 landmark frames for "${selectedGloss}"... Hold or perform the sign.`);
+    setStatusMsg(`Recording 15 landmark frames for "${activeGloss}"... Hold or perform the sign.`);
     setIsRecording(true);
   };
 
@@ -94,20 +100,29 @@ export const CalibrationPage: React.FC = () => {
           <div className="rounded-2xl border border-slate-700/60 bg-slate-900/70 p-5 space-y-4">
             <div className="flex flex-wrap items-center gap-3">
               <label htmlFor="cal-gloss" className="text-xs font-semibold text-slate-300">
-                Target ISL Sign:
+                Target ASL Sign:
               </label>
               <select
                 id="cal-gloss"
                 value={selectedGloss}
                 onChange={(e) => setSelectedGloss(e.target.value)}
-                className="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                className="flex-1 min-w-[180px] rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
               >
-                {ISL_DICTIONARY.map((entry) => (
+                {ASL_DICTIONARY.map((entry) => (
                   <option key={entry.id} value={entry.gloss}>
                     {entry.gloss} — {entry.meanings.en}
                   </option>
                 ))}
               </select>
+
+              <input
+                type="text"
+                value={customGloss}
+                onChange={(e) => setCustomGloss(e.target.value)}
+                placeholder="Or custom gloss (e.g. I_KNOW)"
+                aria-label="Custom sign gloss"
+                className="w-48 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white placeholder:text-slate-500"
+              />
 
               <button
                 type="button"

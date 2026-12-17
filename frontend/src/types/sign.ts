@@ -1,5 +1,7 @@
 export type SupportedLanguage = 'en' | 'te' | 'hi';
 
+export type SignLanguageMode = 'isl' | 'asl';
+
 export type RecognitionStatus =
   | 'idle'
   | 'waiting_for_hands'
@@ -28,11 +30,20 @@ export interface LandmarkPoint {
   visibility?: number;
 }
 
+export interface FaceExpressionSignals {
+  browRaise: number;
+  browFurrow: number;
+  smile: number;
+  jawOpen: number;
+  label: 'neutral' | 'question' | 'affirmative' | 'concern';
+}
+
 export interface FrameLandmarks {
   timestamp: number;
   leftHand?: LandmarkPoint[];
   rightHand?: LandmarkPoint[];
   pose?: LandmarkPoint[];
+  faceExpression?: FaceExpressionSignals;
   handedness: ('Left' | 'Right')[];
   lightingScore: number; // 0-100 estimated frame luma quality
 }
@@ -61,13 +72,14 @@ export interface RecognitionResult {
   fps: number;
   modelAvailable: boolean;
   modelMode: ModelMode;
+  faceExpression?: FaceExpressionSignals;
   message?: string;
 }
 
 export interface SignDictionaryEntry {
   id: string;
   gloss: string;
-  islGrammarNote?: string;
+  aslGrammarNote?: string;
   meanings: Record<SupportedLanguage, string>;
   category: SignCategory;
   twoHanded: boolean;

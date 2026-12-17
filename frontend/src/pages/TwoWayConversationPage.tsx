@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Mic, MicOff, Send, Trash2, Volume2 } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Mic, MicOff, Radio, Send, Trash2, Volume2, WifiOff } from 'lucide-react';
+import { VoiceWaveform } from '../components/common/VoiceWaveform';
 import { WebcamSignCanvas } from '../components/camera/WebcamSignCanvas';
 import { RecognitionStatusPanel } from '../components/translator/RecognitionStatusPanel';
 import { SentenceBuilderPanel } from '../components/translator/SentenceBuilderPanel';
@@ -8,9 +9,9 @@ import { useTranslatorStore } from '../stores/useTranslatorStore';
 import { useConversationStore } from '../stores/useConversationStore';
 import { useSettingsStore } from '../stores/useSettingsStore';
 import { recognitionPipeline } from '../services/ai/signClassifier';
-import { translateTextToIsl } from '../services/reverseTranslator';
+import { translateTextToAsl } from '../services/reverseTranslator';
 import { speechService } from '../services/speechService';
-import { ISL_DICTIONARY } from '../data/islDictionary';
+import { ASL_DICTIONARY } from '../data/aslDictionary';
 import type { FrameLandmarks, SignDictionaryEntry } from '../types/sign';
 
 export const TwoWayConversationPage: React.FC = () => {
@@ -24,10 +25,80 @@ export const TwoWayConversationPage: React.FC = () => {
   const [micError, setMicError] = useState<string | null>(null);
   const [activeReplaySigns, setActiveReplaySigns] = useState<SignDictionaryEntry[]>([]);
   const [activeUnsupported, setActiveUnsupported] = useState<string[]>([]);
+  const [recognitionMode, setRecognitionMode] = useState<'words' | 'asl-alphabets' | 'asl-numbers'>('words');
+  const [roomId, setRoomId] = useState('signbridge-room-1');
+  const [wsConnected, setWsConnected] = useState(false);
+  const wsRef = useRef<WebSocket | null>(null);
+  const clientIdRef = useRef(`client-${Math.random().toString(36).slice(2, 10)}`);
 
   useEffect(() => {
     recognitionPipeline.init();
+    return () => {
+      wsRef.current?.close();
+    };
   }, []);
+
+  const toggleWebSocketRoom = useCallback(() => {
+    if (wsRef.current && wsConnected) {
+      wsRef.current.close();
+      wsRef.current = null;
+      setWsConnected(false);
+      return;
+    }
+
+    const cleanRoom = roomId.trim().replace(/[^a-zA-Z0-9_-]/g, '') || 'signbridge-room-1';
+    const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+    const wsBase = apiBase.replace(/^http/, 'ws');
+    const socket = new WebSocket(`${wsBase}/ws/conversation/${cleanRoom}`);
+
+    socket.onopen = () => setWsConnected(true);
+    socket.onclose = () => {
+      setWsConnected(false);
+      wsRef.current = null;
+    };
+    socket.onerror = () => setWsConnected(false);
+    socket.onmessage = async (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.clientId === clientIdRef.current) return;
+        if (data.sender === 'deaf_signer' && data.originalText) {
+          await addMessage({
+            sender: 'deaf_signer',
+            rawSigns: Array.isArray(data.rawSigns) ? data.rawSigns : [],
+            originalText: data.originalText,
+            translatedText: data.translatedText || {
+              en: data.originalText,
+              te: data.originalText,
+              hi: data.originalText,
+            },
+            selectedLanguage: data.selectedLanguage || speech.language,
+            confirmed: true,
+          });
+        } else if (data.sender === 'hearing_speaker' && data.originalText) {
+          const reverse = translateTextToAsl(data.originalText);
+          setActiveReplaySigns(reverse.matchedSigns);
+          setActiveUnsupported(reverse.unsupportedTokens);
+          await addMessage({
+            sender: 'hearing_speaker',
+            originalText: data.originalText,
+            translatedText: data.translatedText || {
+              en: data.originalText,
+              te: data.originalText,
+              hi: data.originalText,
+            },
+            selectedLanguage: data.selectedLanguage || speech.language,
+            matchedSignIds: reverse.matchedSigns.map((s) => s.id),
+            unsupportedTokens: reverse.unsupportedTokens,
+            confirmed: true,
+          });
+        }
+      } catch {
+        // Ignore malformed non-JSON frames
+      }
+    };
+
+    wsRef.current = socket;
+  }, [addMessage, roomId, speech.language, wsConnected]);
 
   const handleFrameLandmarks = useCallback(
     async (frame: FrameLandmarks | null, fps: number) => {
@@ -35,11 +106,12 @@ export const TwoWayConversationPage: React.FC = () => {
         confidenceThreshold: recSettings.confidenceThreshold,
         unknownThreshold: recSettings.unknownThreshold,
         duplicateCooldownMs: recSettings.duplicateCooldownMs,
+        mode: recognitionMode,
       });
       setRecognition(result);
       if (result.acceptedGloss) {
         addToken(result.acceptedGloss);
-        const entry = ISL_DICTIONARY.find((s) => s.gloss === result.acceptedGloss);
+        const entry = ASL_DICTIONARY.find((s) => s.gloss === result.acceptedGloss);
         const englishFallback = entry
           ? entry.meanings.en
           : result.acceptedGloss.toLowerCase().replace(/_/g, ' ');
@@ -59,6 +131,7 @@ export const TwoWayConversationPage: React.FC = () => {
       recSettings.confidenceThreshold,
       recSettings.duplicateCooldownMs,
       recSettings.unknownThreshold,
+      recognitionMode,
       setRecognition,
       speech.language,
       speech.selectedVoiceURI,
@@ -68,18 +141,31 @@ export const TwoWayConversationPage: React.FC = () => {
   );
 
   const handleDeafConfirmSend = async (confirmedText: string, tokens: string[]) => {
+    const translatedText = {
+      en: confirmedText,
+      te: sentenceResult.translations.te || confirmedText,
+      hi: sentenceResult.translations.hi || confirmedText,
+    };
     await addMessage({
       sender: 'deaf_signer',
       rawSigns: tokens,
       originalText: confirmedText,
-      translatedText: {
-        en: confirmedText,
-        te: sentenceResult.translations.te || confirmedText,
-        hi: sentenceResult.translations.hi || confirmedText,
-      },
+      translatedText,
       selectedLanguage: speech.language,
       confirmed: true,
     });
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          clientId: clientIdRef.current,
+          sender: 'deaf_signer',
+          rawSigns: tokens,
+          originalText: confirmedText,
+          translatedText,
+          selectedLanguage: speech.language,
+        })
+      );
+    }
     clearSentence();
   };
 
@@ -88,19 +174,31 @@ export const TwoWayConversationPage: React.FC = () => {
     const text = hearingInput.trim();
     if (!text) return;
 
-    const reverse = translateTextToIsl(text);
+    const reverse = translateTextToAsl(text);
     setActiveReplaySigns(reverse.matchedSigns);
     setActiveUnsupported(reverse.unsupportedTokens);
 
+    const translatedText = { en: text, te: text, hi: text };
     await addMessage({
       sender: 'hearing_speaker',
       originalText: text,
-      translatedText: { en: text, te: text, hi: text },
+      translatedText,
       selectedLanguage: speech.language,
       matchedSignIds: reverse.matchedSigns.map((s) => s.id),
       unsupportedTokens: reverse.unsupportedTokens,
       confirmed: true,
     });
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          clientId: clientIdRef.current,
+          sender: 'hearing_speaker',
+          originalText: text,
+          translatedText,
+          selectedLanguage: speech.language,
+        })
+      );
+    }
     setHearingInput('');
   };
 
@@ -168,26 +266,97 @@ export const TwoWayConversationPage: React.FC = () => {
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold">Real-Time Two-Way Conversation</h1>
           <p className="text-sm text-slate-400 mt-1">
-            Split-screen communication: ISL-to-Speech on the left, Speech/Text-to-ISL on the right.
+            ASL Mode Active – Strictly American Sign Language · Split-screen communication: ASL-to-Speech on the left, Speech/Text-to-ASL on the right.
           </p>
         </div>
 
-        <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-700 bg-slate-900 text-xs cursor-pointer">
-          <input
-            type="checkbox"
-            checked={privacy.saveHistoryLocally}
-            onChange={(e) => updatePrivacy({ saveHistoryLocally: e.target.checked })}
-          />
-          <span>Opt-in: Save conversation locally</span>
-        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs">
+            <input
+              type="text"
+              value={roomId}
+              onChange={(e) => setRoomId(e.target.value)}
+              disabled={wsConnected}
+              aria-label="Live WebSocket room ID"
+              className="w-32 bg-transparent text-slate-200 outline-none disabled:opacity-60"
+            />
+            <button
+              type="button"
+              onClick={toggleWebSocketRoom}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium ${
+                wsConnected
+                  ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
+                  : 'bg-blue-600 hover:bg-blue-500 text-white'
+              }`}
+            >
+              {wsConnected ? <Radio className="w-3.5 h-3.5 animate-pulse" /> : <WifiOff className="w-3.5 h-3.5" />}
+              {wsConnected ? 'Live Sync On' : 'Connect WS'}
+            </button>
+          </div>
+
+          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-700 bg-slate-900 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={privacy.saveHistoryLocally}
+              onChange={(e) => updatePrivacy({ saveHistoryLocally: e.target.checked })}
+            />
+            <span>Opt-in: Save conversation locally</span>
+          </label>
+        </div>
       </div>
 
       {/* Split Screen */}
       <div className="grid lg:grid-cols-2 gap-6 items-start">
         {/* Deaf Signer's Side */}
         <section aria-label="Deaf Signer Workspace" className="space-y-4">
-          <div className="px-3 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-semibold inline-block">
-            Deaf Signer&apos;s Side (Sign → Speech)
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="px-3 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-semibold inline-block">
+              Deaf Signer&apos;s Side (Sign → Speech)
+            </div>
+            <div className="inline-flex rounded-xl border border-slate-700 bg-slate-900 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setRecognitionMode('words');
+                  recognitionPipeline.reset();
+                }}
+                className={`px-2.5 py-1 rounded-lg font-semibold ${
+                  recognitionMode === 'words'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Words
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRecognitionMode('asl-alphabets');
+                  recognitionPipeline.reset();
+                }}
+                className={`px-2.5 py-1 rounded-lg font-semibold ${
+                  recognitionMode === 'asl-alphabets'
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                ASL A–Z
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRecognitionMode('asl-numbers');
+                  recognitionPipeline.reset();
+                }}
+                className={`px-2.5 py-1 rounded-lg font-semibold ${
+                  recognitionMode === 'asl-numbers'
+                    ? 'bg-emerald-400 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                1–10
+              </button>
+            </div>
           </div>
           <WebcamSignCanvas onFrameLandmarks={handleFrameLandmarks} compact />
           <RecognitionStatusPanel recognition={recognition} onAcceptToken={addToken} />
@@ -197,7 +366,7 @@ export const TwoWayConversationPage: React.FC = () => {
         {/* Hearing Person's Side */}
         <section aria-label="Hearing Person Workspace" className="space-y-4">
           <div className="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold inline-block">
-            Hearing Person&apos;s Side (Speech / Text → ISL)
+            Hearing Person&apos;s Side (Speech / Text → ASL)
           </div>
 
           <form
@@ -205,7 +374,10 @@ export const TwoWayConversationPage: React.FC = () => {
             className="rounded-2xl border border-slate-700/60 bg-slate-900/70 p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-semibold text-base text-white">Speak or Type Reply</h2>
+              <div className="flex items-center gap-3">
+                <h2 className="font-semibold text-base text-white">Speak or Type Reply</h2>
+                {isListening && <VoiceWaveform active label="Listening" />}
+              </div>
               <button
                 type="button"
                 onClick={toggleSpeechToText}
@@ -241,7 +413,7 @@ export const TwoWayConversationPage: React.FC = () => {
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold"
             >
               <Send className="w-4 h-4" />
-              <span>Send &amp; Show ISL Signs</span>
+              <span>Send &amp; Show ASL Signs</span>
             </button>
           </form>
 
@@ -330,7 +502,7 @@ export const TwoWayConversationPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        const matched = ISL_DICTIONARY.filter((s) =>
+                        const matched = ASL_DICTIONARY.filter((s) =>
                           msg.matchedSignIds?.includes(s.id)
                         );
                         setActiveReplaySigns(matched);
@@ -338,7 +510,7 @@ export const TwoWayConversationPage: React.FC = () => {
                       }}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200"
                     >
-                      <span>Replay ISL Signs</span>
+                      <span>Replay ASL Signs</span>
                     </button>
                   )}
                 </div>

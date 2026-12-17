@@ -16,12 +16,14 @@ interface SignDemonstrationPlayerProps {
   signs: SignDictionaryEntry[];
   unsupportedTokens?: string[];
   language?: SupportedLanguage;
+  avatarVariant?: 'stylized' | 'mascot';
 }
 
 export const SignDemonstrationPlayer: React.FC<SignDemonstrationPlayerProps> = ({
   signs,
   unsupportedTokens = [],
   language = 'en',
+  avatarVariant = 'stylized',
 }) => {
   const [activeIndex, setActiveIndex] = useState(0);
   const [speed, setSpeed] = useState(1);
@@ -46,7 +48,7 @@ export const SignDemonstrationPlayer: React.FC<SignDemonstrationPlayerProps> = (
   if (signs.length === 0) {
     return (
       <div className="rounded-xl border border-slate-700/60 bg-slate-950/70 p-4 text-xs text-slate-400 space-y-2">
-        <p>No matching ISL signs found for the entered phrase yet.</p>
+        <p>No matching ASL signs found for the entered phrase yet.</p>
         {unsupportedTokens.length > 0 && (
           <p className="text-amber-300">
             Unsupported words (shown as caption instead): {unsupportedTokens.join(', ')}
@@ -57,12 +59,12 @@ export const SignDemonstrationPlayer: React.FC<SignDemonstrationPlayerProps> = (
   }
 
   return (
-    <div className="rounded-2xl border border-slate-700/60 bg-slate-900/80 p-4 space-y-4">
+    <div className="glass-card rounded-2xl p-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Film className="w-4 h-4 text-indigo-400" />
-          <span className="text-sm font-semibold text-white">
-            ISL Sign Sequence ({safeIndex + 1} / {signs.length})
+          <Film className="w-4 h-4 text-[var(--accent-primary)]" />
+          <span className="text-sm font-semibold text-[var(--text-primary)]">
+            ASL Sign Sequence ({safeIndex + 1} / {signs.length})
           </span>
         </div>
 
@@ -70,13 +72,19 @@ export const SignDemonstrationPlayer: React.FC<SignDemonstrationPlayerProps> = (
           <button
             type="button"
             onClick={() => setShowExperimentalAvatar((v) => !v)}
-            className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
               showExperimentalAvatar
-                ? 'bg-amber-500/20 border-amber-500/40 text-amber-200'
-                : 'bg-slate-800 border-slate-700 text-slate-300'
+                ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)]/45 text-[var(--accent-primary)] font-semibold'
+                : 'bg-[var(--bg-secondary)] border-[var(--border-color)] text-[var(--text-secondary)]'
             }`}
           >
-            {showExperimentalAvatar ? 'Hide 3D Prototype' : 'Experimental 3D Avatar'}
+            {showExperimentalAvatar
+              ? avatarVariant === 'mascot'
+                ? 'Hide 360° Avatar'
+                : 'Hide 3D Prototype'
+              : avatarVariant === 'mascot'
+                ? '360° SignBridge Avatar'
+                : 'Experimental 3D Avatar'}
           </button>
         </div>
       </div>
@@ -97,20 +105,21 @@ export const SignDemonstrationPlayer: React.FC<SignDemonstrationPlayerProps> = (
               poseKey={current.avatarPoseKey || 'idle'}
               playbackSpeed={speed}
               isPlaying={isPlaying}
+              avatarVariant={avatarVariant}
             />
           )}
-          <div className="rounded-xl border border-slate-700 bg-slate-950 p-4 space-y-2">
+          <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] p-4 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xl font-bold text-indigo-300">{current.gloss}</span>
-              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 border border-amber-500/30 text-amber-200">
+              <span className="text-xl font-bold text-[var(--accent-primary)]">{current.gloss}</span>
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/35 text-[var(--accent-primary)]">
                 {current.reviewStatus} • {current.twoHanded ? 'Two-Handed' : 'One-Handed'}
               </span>
             </div>
-            <p className="text-xs text-slate-200 leading-relaxed">{current.motionInstructions}</p>
-            <div className="text-[11px] text-slate-400 flex flex-wrap gap-3">
+            <p className="text-xs text-[var(--text-primary)] leading-relaxed">{current.motionInstructions}</p>
+            <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap gap-3">
               <span>
                 Meaning ({language.toUpperCase()}):{' '}
-                <strong className="text-slate-200">{current.meanings[language]}</strong>
+                <strong className="text-[var(--text-primary)]">{current.meanings[language]}</strong>
               </span>
               <span>• Source: {current.demonstrationSource}</span>
               <span>• License: {current.license}</span>
@@ -126,7 +135,7 @@ export const SignDemonstrationPlayer: React.FC<SignDemonstrationPlayerProps> = (
             type="button"
             onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
             disabled={safeIndex === 0}
-            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200"
+            className="p-2 rounded-lg bg-[var(--bg-secondary)] hover:bg-[var(--bg-elevated)] border border-[var(--border-color)] disabled:opacity-40 text-[var(--text-primary)]"
             aria-label="Previous sign"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -134,7 +143,7 @@ export const SignDemonstrationPlayer: React.FC<SignDemonstrationPlayerProps> = (
           <button
             type="button"
             onClick={() => setIsPlaying((p) => !p)}
-            className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+            className="btn-gold-primary inline-flex items-center gap-1 px-3 py-2 rounded-lg font-semibold"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
             <span>{isPlaying ? 'Pause' : 'Play'}</span>
@@ -142,7 +151,7 @@ export const SignDemonstrationPlayer: React.FC<SignDemonstrationPlayerProps> = (
           <button
             type="button"
             onClick={() => setActiveIndex(0)}
-            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+            className="p-2 rounded-lg bg-[var(--bg-secondary)] hover:bg-[var(--bg-elevated)] border border-[var(--border-color)] text-[var(--text-primary)]"
             aria-label="Replay sequence from start"
           >
             <RotateCcw className="w-4 h-4" />
@@ -151,7 +160,7 @@ export const SignDemonstrationPlayer: React.FC<SignDemonstrationPlayerProps> = (
             type="button"
             onClick={() => setActiveIndex((i) => Math.min(signs.length - 1, i + 1))}
             disabled={safeIndex >= signs.length - 1}
-            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200"
+            className="p-2 rounded-lg bg-[var(--bg-secondary)] hover:bg-[var(--bg-elevated)] border border-[var(--border-color)] disabled:opacity-40 text-[var(--text-primary)]"
             aria-label="Next sign"
           >
             <ChevronRight className="w-4 h-4" />
@@ -159,14 +168,16 @@ export const SignDemonstrationPlayer: React.FC<SignDemonstrationPlayerProps> = (
         </div>
 
         <div className="flex items-center gap-1.5">
-          <span className="text-slate-400">Speed:</span>
+          <span className="text-[var(--text-secondary)]">Speed:</span>
           {[0.5, 0.75, 1, 1.25].map((s) => (
             <button
               key={s}
               type="button"
               onClick={() => setSpeed(s)}
-              className={`px-2 py-1 rounded ${
-                speed === s ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'
+              className={`px-2 py-1 rounded font-semibold ${
+                speed === s
+                  ? 'btn-gold-primary'
+                  : 'bg-[var(--bg-secondary)] border border-[var(--border-color)] text-[var(--text-secondary)]'
               }`}
             >
               {s}x
@@ -179,7 +190,7 @@ export const SignDemonstrationPlayer: React.FC<SignDemonstrationPlayerProps> = (
               if (!document.fullscreenElement) el.requestFullscreen?.();
               else document.exitFullscreen?.();
             }}
-            className="p-1.5 rounded bg-slate-800 text-slate-300 ml-1"
+            className="p-1.5 rounded bg-[var(--bg-secondary)] border border-[var(--border-color)] text-[var(--text-secondary)] ml-1"
             aria-label="Toggle fullscreen"
           >
             <Maximize2 className="w-3.5 h-3.5" />

@@ -1,11 +1,11 @@
-import { ISL_DICTIONARY } from '../data/islDictionary';
+import { ASL_DICTIONARY } from '../data/aslDictionary';
 import type { SignDictionaryEntry } from '../types/sign';
 
 export interface ReverseTranslationResult {
   originalText: string;
   matchedSigns: SignDictionaryEntry[];
   unsupportedTokens: string[];
-  islGlossSequence: string[];
+  aslGlossSequence: string[];
 }
 
 const STOP_WORDS = new Set([
@@ -17,7 +17,6 @@ const STOP_WORDS = new Set([
 const SYNONYM_TO_GLOSS: Record<string, string> = {
   hi: 'HELLO',
   hello: 'HELLO',
-  namaste: 'HELLO',
   thanks: 'THANK_YOU',
   thank: 'THANK_YOU',
   please: 'PLEASE',
@@ -59,12 +58,13 @@ const SYNONYM_TO_GLOSS: Record<string, string> = {
   book: 'BOOK',
   learn: 'LEARN',
   study: 'LEARN',
+  know: 'KNOW',
   bus: 'BUS',
   stop: 'STOP',
   wait: 'STOP',
 };
 
-export function translateTextToIsl(inputText: string): ReverseTranslationResult {
+export function translateTextToAsl(inputText: string): ReverseTranslationResult {
   const cleaned = inputText
     .toLowerCase()
     .replace(/[^\w\s]/g, ' ')
@@ -75,7 +75,7 @@ export function translateTextToIsl(inputText: string): ReverseTranslationResult 
       originalText: inputText,
       matchedSigns: [],
       unsupportedTokens: [],
-      islGlossSequence: [],
+      aslGlossSequence: [],
     };
   }
 
@@ -89,7 +89,7 @@ export function translateTextToIsl(inputText: string): ReverseTranslationResult 
 
     // Multi-word phrase check: "thank you"
     if (word === 'thank' && words[i + 1] === 'you') {
-      const entry = ISL_DICTIONARY.find((s) => s.gloss === 'THANK_YOU');
+      const entry = ASL_DICTIONARY.find((s) => s.gloss === 'THANK_YOU');
       if (entry && !seenGlosses.has(entry.gloss)) {
         matchedSigns.push(entry);
         seenGlosses.add(entry.gloss);
@@ -103,7 +103,7 @@ export function translateTextToIsl(inputText: string): ReverseTranslationResult 
     }
 
     const mappedGloss = SYNONYM_TO_GLOSS[word] ?? word.toUpperCase();
-    const entry = ISL_DICTIONARY.find((s) => s.gloss === mappedGloss);
+    const entry = ASL_DICTIONARY.find((s) => s.gloss === mappedGloss);
 
     if (entry) {
       matchedSigns.push(entry);
@@ -113,7 +113,7 @@ export function translateTextToIsl(inputText: string): ReverseTranslationResult 
     }
   }
 
-  // Reorder WH-question words to end for ISL grammar fidelity
+  // Reorder WH-question words to the end for authentic ASL WH-final syntax
   const whSigns = matchedSigns.filter((s) => s.gloss === 'WHAT' || s.gloss === 'WHERE');
   const nonWhSigns = matchedSigns.filter((s) => s.gloss !== 'WHAT' && s.gloss !== 'WHERE');
   const orderedSigns = [...nonWhSigns, ...whSigns];
@@ -122,6 +122,6 @@ export function translateTextToIsl(inputText: string): ReverseTranslationResult 
     originalText: inputText,
     matchedSigns: orderedSigns,
     unsupportedTokens,
-    islGlossSequence: orderedSigns.map((s) => s.gloss),
+    aslGlossSequence: orderedSigns.map((s) => s.gloss),
   };
 }

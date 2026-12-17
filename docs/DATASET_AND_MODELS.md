@@ -4,9 +4,9 @@
 SignBridge AI **never** fabricates datasets, trained model weights, accuracy scores, or unverified sign language videos.
 
 ## Training Data Organization
-Place reviewed ISL video clips in:
+Place reviewed ASL video clips (e.g., WLASL / MS-ASL) in:
 ```text
-ml/datasets/raw/<ISL_GLOSS>/<signer_id>_<clip_id>.mp4
+ml/datasets/raw/<ASL_GLOSS>/<signer_id>_<clip_id>.mp4
 ```
 Example:
 ```text
@@ -24,7 +24,7 @@ ml/datasets/raw/UNKNOWN/signer01_random01.mp4
    ```bash
    python ml/training/train_classifier.py
    ```
-3. Copy `ml/exports/isl_sign_classifier.onnx` and `ml/exports/model_metadata.json` to `frontend/public/models/`.
+3. Copy `ml/exports/asl_sign_classifier.onnx` and `ml/exports/model_metadata.json` to `frontend/public/models/`.
 
 ## Evaluation Targets
 - Isolated-sign macro F1-score target: >= 85%

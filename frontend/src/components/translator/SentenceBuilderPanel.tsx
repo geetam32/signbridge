@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   Check,
   Copy,
@@ -9,6 +10,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { VoiceWaveform } from '../common/VoiceWaveform';
 import { useTranslatorStore } from '../../stores/useTranslatorStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import { speechService } from '../../services/speechService';
@@ -46,8 +48,14 @@ export const SentenceBuilderPanel: React.FC<SentenceBuilderPanelProps> = ({
   const { speech, recognition, isOnline, setLanguage } = useSettingsStore();
   const [copied, setCopied] = useState(false);
   const [speechStatus, setSpeechStatus] = useState<string | null>(null);
+  const [isSpeaking, setIsSpeaking] = useState(false);
   const [isRefining, setIsRefining] = useState(false);
   const [backendTranslation, setBackendTranslation] = useState<string | null>(null);
+
+  const triggerSpeakWaveform = () => {
+    setIsSpeaking(true);
+    setTimeout(() => setIsSpeaking(false), 2600);
+  };
 
   const activeTranslation =
     speech.language === 'en'
@@ -77,6 +85,7 @@ export const SentenceBuilderPanel: React.FC<SentenceBuilderPanelProps> = ({
         voiceURI: speech.selectedVoiceURI,
         fallbackEnglishText: confirmed,
       });
+      if (res.ok) triggerSpeakWaveform();
       setSpeechStatus(
         res.ok
           ? res.reason || `Confirmed & speaking in ${LANG_LABELS[speech.language]}...`
@@ -103,6 +112,7 @@ export const SentenceBuilderPanel: React.FC<SentenceBuilderPanelProps> = ({
       voiceURI: speech.selectedVoiceURI,
       fallbackEnglishText: confirmedSentence,
     });
+    if (res.ok) triggerSpeakWaveform();
     setSpeechStatus(
       res.ok ? res.reason || `Speaking in ${LANG_LABELS[speech.language]}...` : res.reason || null
     );
@@ -127,16 +137,17 @@ export const SentenceBuilderPanel: React.FC<SentenceBuilderPanelProps> = ({
   };
 
   return (
-    <div className="rounded-2xl border border-slate-700/60 bg-slate-900/70 p-5 space-y-4">
+    <div className="glass-card rounded-2xl p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="font-semibold text-base text-white">Intelligent AI Sentence Builder</h2>
-          <p className="text-xs text-slate-400">
-            Rule: <span className="text-indigo-300">{sentenceResult.ruleApplied}</span>
+          <h2 className="font-semibold text-base text-[#FFF5E9]">Intelligent AI Sentence Builder</h2>
+          <p className="text-xs text-[#D9C4B8]">
+            Rule: <span className="text-[#E54855]">{sentenceResult.ruleApplied}</span>
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
+          <VoiceWaveform active={isSpeaking} />
           {(['en', 'te', 'hi'] as SupportedLanguage[]).map((lang) => (
             <button
               key={lang}
@@ -166,20 +177,23 @@ export const SentenceBuilderPanel: React.FC<SentenceBuilderPanelProps> = ({
             </span>
           ) : (
             tokens.map((token, idx) => (
-              <span
+              <motion.span
                 key={`${token}-${idx}`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-500/30 text-indigo-200 text-xs font-semibold"
+                initial={{ opacity: 0, scale: 0.9, y: 4 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={{ duration: 0.2 }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#A71930]/25 border border-[rgba(229,72,85,0.4)] text-[#FFF5E9] text-xs font-semibold"
               >
                 <span>{token}</span>
                 <button
                   type="button"
                   onClick={() => removeTokenAt(idx)}
                   aria-label={`Remove sign ${token}`}
-                  className="hover:text-white"
+                  className="hover:text-[#E54855]"
                 >
                   <X className="w-3 h-3" />
                 </button>
-              </span>
+              </motion.span>
             ))
           )}
         </div>
@@ -252,7 +266,10 @@ export const SentenceBuilderPanel: React.FC<SentenceBuilderPanelProps> = ({
 
         <button
           type="button"
-          onClick={() => speechService.stopSpeaking()}
+          onClick={() => {
+            speechService.stopSpeaking();
+            setIsSpeaking(false);
+          }}
           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs"
           aria-label="Stop speech"
         >
@@ -269,7 +286,7 @@ export const SentenceBuilderPanel: React.FC<SentenceBuilderPanelProps> = ({
           <span>{copied ? 'Copied' : 'Copy'}</span>
         </button>
 
-        {recognition.useLlmRefinement && isOnline && (
+        {(recognition.useLlmRefinement || isOnline) && isOnline && (
           <button
             type="button"
             onClick={handleLlmRefine}

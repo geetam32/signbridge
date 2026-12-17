@@ -2,7 +2,7 @@
 
 > **Every Sign Matters. Every Voice Deserves to Be Heard.**
 
-SignBridge AI is a real-time, two-way Indian Sign Language (ISL) communication platform bridging Deaf and hearing individuals using local-first computer vision, confidence-aware AI recognition, ISL grammar-aware sentence construction, multilingual voice synthesis (English, Telugu, Hindi), and verified reverse sign demonstrations.
+SignBridge AI is a real-time, two-way American Sign Language (ASL) communication platform bridging Deaf and hearing individuals using local-first computer vision, confidence-aware AI recognition, ASL grammar-aware sentence construction, multilingual voice synthesis, and verified reverse sign demonstrations.
 
 ---
 
@@ -14,7 +14,7 @@ signspeak/
 │   ├── public/             # PWA manifest, service worker, /models/, /sign-videos/
 │   └── src/
 │       ├── components/     # Layout, WebcamSignCanvas, SentenceBuilder, RecognitionPanel, 3D Avatar
-│       ├── data/           # ISL starter dictionary (31 glosses) & emergency phrases
+│       ├── data/           # ASL starter dictionary (alphabets, numbers, words) & emergency phrases
 │       ├── pages/          # All 10 application pages
 │       ├── services/       # MediaPipe, ONNX/KNN classifier, sentence builder, speech, IndexedDB
 │       ├── stores/         # Zustand stores (settings, translator, conversation)
@@ -52,7 +52,7 @@ pip install -r ml/requirements.txt
 # Smoke-test the training + ONNX export pipeline with synthetic debug data:
 python ml/training/train_classifier.py --demo-synthetic
 ```
-To deploy a trained model to the browser, copy `ml/exports/isl_sign_classifier.onnx` and `ml/exports/model_metadata.json` into `frontend/public/models/`.
+To deploy a trained model to the browser, copy `ml/exports/asl_sign_classifier.onnx` and `ml/exports/model_metadata.json` into `frontend/public/models/`.
 
 ---
 
@@ -76,11 +76,11 @@ To deploy a trained model to the browser, copy `ml/exports/isl_sign_classifier.o
   - 10 responsive pages (Landing, Live Translator, Two-Way Chat, AI Tutor, Dictionary, Emergency, Calibration, History, Settings, About)
   - MediaPipe Hand & Pose Landmarker integration with real-time canvas overlay & lighting warnings
   - Confidence-aware recognition pipeline (Waiting/Detecting/Processing/Recognized/Low Confidence/Unknown Sign)
-  - ISL SOV/WH-final deterministic sentence builder (English, Telugu, Hindi) + confirmation-before-speech gate
+  - ASL Topic-Comment / WH-final deterministic sentence builder + confirmation-before-speech gate
   - Personal AI Calibration using local IndexedDB + Cosine/DTW matching
   - Offline Emergency Board (9 phrases + custom phrases), PWA Service Worker, WCAG 2.2 AA themes & keyboard focus
 - **Experimental**:
-  - Three.js articulated 3D Sign Avatar prototype (explicitly labeled experimental until validated by ISL-fluent reviewers)
+  - Three.js articulated 3D Sign Avatar prototype (explicitly labeled experimental until validated by ASL-fluent reviewers)
 - **Requires External Reviewed Assets**:
-  - Trained ONNX weights in `frontend/public/models/` require a reviewed multi-signer ISL video dataset (not fabricated).
-  - Educator-reviewed ISL video files in `frontend/public/sign-videos/`.
+  - Trained ONNX weights in `frontend/public/models/` require a reviewed multi-signer ASL video dataset (not fabricated).
+  - Educator-reviewed ASL video files in `frontend/public/sign-videos/`.

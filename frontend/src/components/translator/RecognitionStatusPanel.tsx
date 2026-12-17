@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2, Cpu, HelpCircle, Plus, RotateCcw } from 'lucide-react';
 import type { RecognitionResult, RecognitionStatus } from '../../types/sign';
-import { ISL_DICTIONARY } from '../../data/islDictionary';
+import { ASL_DICTIONARY } from '../../data/aslDictionary';
+import { AiVisionGraphic } from '../common/AiVisionGraphic';
 
 interface RecognitionStatusPanelProps {
   recognition: RecognitionResult;
@@ -30,6 +31,7 @@ export const RecognitionStatusPanel: React.FC<RecognitionStatusPanelProps> = ({
   onRepeatRequested,
 }) => {
   const [manualGloss, setManualGloss] = useState('WATER');
+  const [correctionStatus, setCorrectionStatus] = useState<string | null>(null);
   const meta = STATUS_META[recognition.status];
   const top = recognition.topPredictions[0];
 
@@ -40,44 +42,89 @@ export const RecognitionStatusPanel: React.FC<RecognitionStatusPanelProps> = ({
     }
   };
 
+  const handleSubmitCorrection = async () => {
+    const corrected = manualGloss.trim().toUpperCase();
+    if (!corrected) return;
+    const predicted = top?.gloss || 'UNKNOWN';
+    try {
+      const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+      const resp = await fetch(`${apiBase}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          consented: true,
+          recognized_tokens: [predicted],
+          suggested_sentence: predicted,
+          corrected_sentence: corrected,
+          language: 'en',
+        }),
+      });
+      setCorrectionStatus(
+        resp.ok
+          ? `Saved correction (${predicted} → ${corrected}) for ASL model improvement.`
+          : 'Could not save correction to backend.'
+      );
+    } catch {
+      setCorrectionStatus('Backend offline — correction added to your local sentence only.');
+    }
+  };
+
   return (
-    <div className="rounded-2xl border border-slate-700/60 bg-slate-900/70 p-5 space-y-5">
+    <div className="glass-card rounded-2xl p-5 space-y-5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Cpu className="w-5 h-5 text-indigo-400" aria-hidden="true" />
-          <h2 className="font-semibold text-base text-white">AI Recognition Panel</h2>
+          <Cpu className="w-5 h-5 text-[var(--accent-primary)]" aria-hidden="true" />
+          <h2 className="font-semibold text-base text-[var(--text-primary)]">AI Recognition Panel</h2>
         </div>
         <span className={`px-3 py-1 rounded-full text-xs font-semibold ${meta.badgeClass}`}>
           {meta.label}
         </span>
       </div>
 
-      {/* Primary Recognized Sign + Confidence */}
-      <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-xs uppercase tracking-wider text-slate-400">Current Sign</span>
-          <span className="text-xs text-slate-400">
-            Model:{' '}
-            <strong className="text-slate-200">
-              {recognition.modelAvailable ? recognition.modelMode : 'No ONNX/calibrated model loaded'}
-            </strong>
-          </span>
+      {/* Primary Recognized Sign + Live AI Vision Radar Indicator */}
+      <div className="p-4 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-color)] flex items-center gap-4">
+        <div className="shrink-0">
+          <AiVisionGraphic
+            compact
+            status={recognition.status}
+            cameraActive={
+              recognition.detectedHands > 0 ||
+              recognition.status === 'detecting' ||
+              recognition.status === 'processing' ||
+              recognition.status === 'waiting_for_hands'
+            }
+          />
         </div>
-
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-2xl font-bold tracking-tight text-white">
-            {top ? top.gloss : '—'}
-          </span>
-          {top && (
-            <span className="text-sm font-semibold text-indigo-300">
-              {Math.round(top.confidence * 100)}% confidence
+        <div className="flex-1 min-w-0 space-y-1.5">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xs uppercase tracking-wider text-[var(--text-secondary)]">Current Sign</span>
+            <span className="text-[11px] text-[var(--text-secondary)] truncate">
+              Model:{' '}
+              <strong className="text-[var(--text-primary)]">
+                {recognition.modelAvailable ? recognition.modelMode : 'Landmarks only'}
+              </strong>
             </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+              {top ? top.gloss : '—'}
+            </span>
+            {top && (
+              <span
+                className={`text-sm font-semibold ${
+                  recognition.status === 'recognized' ? 'text-emerald-500' : 'text-[var(--accent-primary)]'
+                }`}
+              >
+                {Math.round(top.confidence * 100)}%
+              </span>
+            )}
+          </div>
+
+          {recognition.message && (
+            <p className="text-xs text-[var(--text-secondary)]">{recognition.message}</p>
           )}
         </div>
-
-        {recognition.message && (
-          <p className="text-xs text-slate-400 pt-1">{recognition.message}</p>
-        )}
       </div>
 
       {/* Confidence-Aware Error Recovery: Top 3 Predictions */}
@@ -141,6 +188,12 @@ export const RecognitionStatusPanel: React.FC<RecognitionStatusPanelProps> = ({
           <div className="font-semibold text-slate-100 mt-0.5">{recognition.fps} fps</div>
         </div>
         <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
+          <div className="text-slate-400">Face Expression</div>
+          <div className="font-semibold text-sky-300 mt-0.5 capitalize">
+            {recognition.faceExpression ? recognition.faceExpression.label : 'Neutral'}
+          </div>
+        </div>
+        <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
           <div className="text-slate-400">Model Status</div>
           <div className="font-semibold text-slate-100 mt-0.5 flex items-center gap-1">
             {recognition.modelAvailable ? (
@@ -168,10 +221,10 @@ export const RecognitionStatusPanel: React.FC<RecognitionStatusPanelProps> = ({
           <select
             value={manualGloss}
             onChange={(e) => setManualGloss(e.target.value)}
-            aria-label="Select ISL sign gloss manually"
+            aria-label="Select ASL sign gloss manually"
             className="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-100"
           >
-            {ISL_DICTIONARY.map((entry) => (
+            {ASL_DICTIONARY.map((entry) => (
               <option key={entry.id} value={entry.gloss}>
                 {entry.gloss} — {entry.meanings.en}
               </option>
@@ -184,7 +237,18 @@ export const RecognitionStatusPanel: React.FC<RecognitionStatusPanelProps> = ({
             <Plus className="w-3.5 h-3.5" />
             <span>Add</span>
           </button>
+          <button
+            type="button"
+            onClick={handleSubmitCorrection}
+            className="px-3 py-2 rounded-xl border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 text-xs font-semibold"
+            title="Report corrected ASL sign with opt-in consent"
+          >
+            Report Fix
+          </button>
         </div>
+        {correctionStatus && (
+          <p className="text-[11px] text-sky-300">{correctionStatus}</p>
+        )}
       </form>
     </div>
   );
